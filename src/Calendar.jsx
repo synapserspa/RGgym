@@ -54,7 +54,7 @@ export function PlanEditor({ dow, date, state, update, onClose }) {
               </div>
               <div className="grid grid-cols-3 gap-2">
                 <label className="text-xs text-muted">Series<input className={inputCls + ' !min-h-12 mt-1'} inputMode="numeric" value={it.sets} onChange={(ev) => setItem(i, { sets: Number(ev.target.value.replace(/\D/g, '')) || 0 })} /></label>
-                <label className="text-xs text-muted">Reps<input className={inputCls + ' !min-h-12 mt-1'} value={it.reps} onChange={(ev) => setItem(i, { reps: ev.target.value })} /></label>
+                <label className="text-xs text-muted">{/\d+\s*(s|seg|min)\b/i.test(it.reps) ? 'Tiempo' : 'Reps'}<input className={inputCls + ' !min-h-12 mt-1'} value={it.reps} onChange={(ev) => setItem(i, { reps: ev.target.value })} /></label>
                 <label className="text-xs text-muted">Peso kg<input className={inputCls + ' !min-h-12 mt-1'} inputMode="decimal" value={it.weight || ''} placeholder="0" onChange={(ev) => setItem(i, { weight: Number(ev.target.value.replace(',', '.')) || 0 })} /></label>
               </div>
             </Card>

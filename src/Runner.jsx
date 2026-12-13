@@ -52,7 +52,7 @@ export default function Runner({ title, segments, settings: S, amrap = false, sa
   useEffect(() => { if (finished && !ended.current) { ended.current = true; if (S.sound) playEnd(S); vibrate([300, 120, 300, 120, 500]); speak('Terminaste. Buen trabajo.', S) } }, [finished]) // eslint-disable-line
 
   const pause = () => { unlockAudio(); setPausedAt(Date.now()) }
-  const resume = () => { unlockAudio(); setPausedMs((m) => m + (Date.now() - pausedAt)); setPausedAt(null) }
+  const resume = () => { if (pausedAt == null) return; unlockAudio(); setPausedMs((m) => m + (Date.now() - pausedAt)); setPausedAt(null) }
   const skip = () => setSkipped((k) => k + Math.max(0, seg.dur - segEl) + 0.01)
   const exit = async () => { if (finished || (await coach('¿Terminar este temporizador?', { yes: 'Sí, terminar', no: 'Seguir' }))) onClose() }
   useBackLayer(true, exit)

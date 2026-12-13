@@ -75,7 +75,7 @@ function ExerciseForm({ initial, onSave, onDelete, onClose }) {
       </Field>
       <div className="grid grid-cols-3 gap-3">
         <Field label="Series"><input className={inputCls} inputMode="numeric" value={f.sets} onChange={(e) => set('sets', e.target.value)} /></Field>
-        <Field label="Reps"><input className={inputCls} value={f.reps} onChange={(e) => set('reps', e.target.value)} /></Field>
+        <Field label="Reps o tiempo"><input className={inputCls} value={f.reps} onChange={(e) => set('reps', e.target.value)} /></Field>
         <Field label="Descanso s"><input className={inputCls} inputMode="numeric" value={f.rest} onChange={(e) => set('rest', e.target.value)} /></Field>
       </div>
       <Field label="Instrucciones (un paso por casilla)">

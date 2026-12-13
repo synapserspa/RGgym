@@ -22,6 +22,9 @@ export function buildSteps(items, mode) {
   return steps
 }
 
+// ¿El objetivo es un tiempo ("45 s", "30 min") y no un número de repeticiones?
+export const isTimed = (reps) => /\d+\s*(s|seg|min)\b/i.test(String(reps))
+
 // Segundos que dura una serie en modo automático (null = no se puede medir, ej. "10.000 pasos")
 export function workSeconds(it, ex, s) {
   const r = String(it.reps)
@@ -82,6 +85,8 @@ export function ActiveWorkout({ state, update, onExit }) {
   const item = step ? a.items[step.item] : null
   const ex = item ? exMap[item.exId] : null
   const cardio = ex?.zone === 'Cardio'
+  const timed = !!item && isTimed(item.reps)      // plancha, colgado, cardio por minutos...
+  const noReps = cardio || timed                  // sin contador de repeticiones ni peso
   const now = useNow(true, 250)
   const paused = a.pausedAt != null
   const tnow = paused ? a.pausedAt : now          // el reloj se congela durante la pausa
@@ -105,33 +110,40 @@ export function ActiveWorkout({ state, update, onExit }) {
   useEffect(() => {
     if (!item) return
     const last = [...a.logs].reverse().find((l) => l.item === step.item)
-    setInp({ reps: last ? last.reps : sug?.reps || repsStart(item.reps) || 10, weight: last ? last.weight : sug ? sug.weight : item.weight || 0 })
+    setInp({ reps: last ? last.reps : sug?.reps || repsStart(item.reps) || 10, weight: last ? last.weight : sug ? sug.weight : item.weight || 0, secs: timed ? last?.secs || workSeconds(item, ex, S) : 0 })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [a.pos, item?.exId])
 
   // Cambia el ejercicio actual por una alternativa (para las series que faltan)
-  const swapTo = (alt) => setActive((cur) => ({ items: cur.items.map((it, i) => (i === step.item ? { ...it, exId: alt.id, weight: 0, base: undefined } : it)) }))
+  const swapTo = (alt) => setActive((cur) => ({ items: cur.items.map((it, i) => (i === step.item ? { ...it, exId: alt.id, weight: 0, base: undefined } : it)), hold: null }))
   const setActive = (p) => update((s) => (s.active ? { ...s, active: { ...s.active, ...(typeof p === 'function' ? p(s.active) : p) } } : s))
 
   // ----- Registrar una serie -----
-  const doComplete = (isAuto) => {
-    const log = { item: step.item, exId: item.exId, name: ex.name, setIdx: step.set, round: step.round, reps: cardio ? 0 : Number(inp.reps) || 0, weight: cardio ? 0 : Number(inp.weight) || 0, at: Date.now() }
+  const doComplete = (isAuto, secs) => {
+    const log = { item: step.item, exId: item.exId, name: ex.name, setIdx: step.set, round: step.round, reps: noReps ? 0 : Number(inp.reps) || 0, weight: noReps ? 0 : Number(inp.weight) || 0, at: Date.now(), ...(timed ? { secs: secs || inp.secs || workSeconds(item, ex, S) } : {}) }
     const next = steps[a.pos + 1]
     const restSec = restFor(step, next, a.items, exMap, a.mode, S, isAuto)
     const t0 = clock()
-    setActive((cur) => ({ logs: [...cur.logs, log], pos: cur.pos + 1, restEnd: restSec ? t0 + restSec * 1000 : null, restTotal: restSec, ph: null }))
+    setActive((cur) => ({ logs: [...cur.logs, log], pos: cur.pos + 1, restEnd: restSec ? t0 + restSec * 1000 : null, restTotal: restSec, ph: null, hold: null }))
     return next
   }
-  const complete = () => { unlockAudio(); vibrate(40); doComplete(false) }
-  const undo = () => setActive((cur) => ({ logs: cur.logs.slice(0, -1), pos: Math.max(0, cur.pos - 1), restEnd: null, ph: null }))
-  const skip = () => setActive((cur) => ({ pos: cur.pos + 1, restEnd: null, ph: null }))
+  // Si el cronómetro de la serie está corriendo, se guarda el tiempo que alcanzaste a aguantar
+  const complete = () => { unlockAudio(); vibrate(40); doComplete(false, a.hold ? Math.max(1, Math.round(a.hold.total - (a.hold.end - tnow) / 1000)) : undefined) }
+  const startHold = () => { unlockAudio(); const total = Number(inp.secs) || workSeconds(item, ex, S) || 30; setActive({ hold: { end: clock() + total * 1000, total }, restEnd: null }); playGo(S); vibrate([200, 80, 200]) }
+  const stopHold = () => setActive({ hold: null })
+  const undo = () => setActive((cur) => ({ logs: cur.logs.slice(0, -1), pos: Math.max(0, cur.pos - 1), restEnd: null, ph: null, hold: null }))
+  const skip = () => setActive((cur) => ({ pos: cur.pos + 1, restEnd: null, ph: null, hold: null }))
 
   // ----- Pausa -----
-  const pause = () => { unlockAudio(); setActive({ pausedAt: Date.now() }) }
+  const pause = () => { unlockAudio(); setActive((cur) => (cur.pausedAt != null ? {} : { pausedAt: Date.now() })) }
   const resume = () => {
     unlockAudio()
-    const d = Date.now() - a.pausedAt
-    setActive((cur) => ({ pausedAt: null, pausedMs: (cur.pausedMs || 0) + d, restEnd: cur.restEnd ? cur.restEnd + d : null, ph: cur.ph ? { ...cur.ph, end: cur.ph.end + d } : null }))
+    setActive((cur) => {
+      if (cur.pausedAt == null) return {}
+      const d = Date.now() - cur.pausedAt
+      const move = (x) => (x ? { ...x, end: x.end + d } : null)
+      return { pausedAt: null, pausedMs: (cur.pausedMs || 0) + d, restEnd: cur.restEnd ? cur.restEnd + d : null, ph: move(cur.ph), hold: move(cur.hold) }
+    })
   }
 
   // ----- Modo automático -----
@@ -141,20 +153,20 @@ export function ActiveWorkout({ state, update, onExit }) {
     speak(nit !== item ? `Descansa. Sigue ${nex.name}, serie ${nextStep.set + 1} de ${nit.sets}.` : `Descansa. Serie ${nextStep.set + 1} de ${nit.sets}.`, S)
   }
   const startWork = () => {
-    const sec = cardio ? (workSeconds(item, ex, S) || 60) : Math.max(8, (Number(inp.reps) || 1) * S.secPerRep + 4)
+    const sec = timed ? Number(inp.secs) || workSeconds(item, ex, S) : cardio ? (workSeconds(item, ex, S) || 60) : Math.max(8, (Number(inp.reps) || 1) * S.secPerRep + 4)
     const t0 = clock()
     setActive({ ph: { kind: 'work', end: t0 + sec * 1000, total: sec }, restEnd: null })
     playGo(S); vibrate([200, 80, 200])
   }
   const finishWork = () => {
     playDone(S); vibrate(300)
-    announce(doComplete(true))
+    announce(doComplete(true, timed ? a.ph?.total : undefined))
   }
   const toggleAuto = () => {
     unlockAudio()
     if (a.auto) { setActive({ auto: false, ph: null, restEnd: null }); return }
     const t0 = clock()
-    setActive({ auto: true, ph: { kind: 'prep', end: t0 + 5000, total: 5 }, restEnd: null })
+    setActive({ auto: true, ph: { kind: 'prep', end: t0 + 5000, total: 5 }, restEnd: null, hold: null })
     speak(`Modo automático. ${ex?.name || ''}. Serie ${(step?.set || 0) + 1}.`, S)
   }
   const skipPhase = () => {
@@ -172,12 +184,23 @@ export function ActiveWorkout({ state, update, onExit }) {
     } else if (!a.ph && a.restEnd && tnow >= a.restEnd) {
       const key = `r${a.restEnd}:${a.pos}`; if (fired.current === key) return; fired.current = key
       startWork()
+    } else if (!a.ph && !a.restEnd) {
+      setActive({ ph: { kind: 'prep', end: Date.now() + 5000, total: 5 } })
     }
+  })
+
+  // ----- Serie por tiempo en modo manual: al llegar a 0 se registra sola -----
+  const holdLeft = a.hold ? Math.max(0, Math.ceil((a.hold.end - tnow) / 1000)) : 0
+  useEffect(() => {
+    if (a.auto || paused || finished || !a.hold || tnow < a.hold.end) return
+    const key = `h${a.hold.end}:${a.pos}`; if (fired.current === key) return; fired.current = key
+    playDone(S); vibrate(300); doComplete(false, a.hold.total)
   })
 
   // ----- Cuenta regresiva: pitidos en los últimos 10 segundos -----
   let cd = null; let cdKey = ''
   if (a.restEnd && tnow < a.restEnd) { cd = Math.ceil((a.restEnd - tnow) / 1000); cdKey = 'r' + a.restEnd }
+  else if (a.hold) { if (holdLeft > 0 && holdLeft <= 3) { cd = holdLeft; cdKey = 'h' + a.hold.end } }
   else if (a.ph) { const l = Math.ceil((a.ph.end - tnow) / 1000); if (l > 0 && (a.ph.kind === 'prep' || l <= 3)) { cd = l; cdKey = 'p' + a.ph.end } }
   const tickRef = useRef('')
   useEffect(() => {
@@ -207,7 +230,7 @@ export function ActiveWorkout({ state, update, onExit }) {
 
   const discard = async () => { if (await coach('¿Seguro que quieres descartar este entrenamiento? Se pierden las series que llevas.', { yes: 'Sí, descartar', no: 'Seguir entrenando' })) { update((s) => ({ ...s, active: null })); onExit() } }
   const save = () => {
-    const sets = a.logs.map(({ exId, name, setIdx, reps, weight }) => ({ exId, name, setIdx, reps, weight }))
+    const sets = a.logs.map(({ exId, name, setIdx, reps, weight, secs }) => ({ exId, name, setIdx, reps, weight, ...(secs ? { secs } : {}) }))
     const rec = { id: uid(), date: dateKey(new Date(a.startedAt)), startedAt: a.startedAt, durationSec: Math.round(elapsed), label: a.label, zones: a.zones, volume: sessionVolume(sets), notes: notes.trim(), sets }
     // Recordar el último peso usado de cada ejercicio en el plan (sobrecarga progresiva)
     const lastW = {}; a.logs.forEach((l) => { if (l.weight) lastW[l.exId] = l.weight })
@@ -261,7 +284,8 @@ export function ActiveWorkout({ state, update, onExit }) {
               <div className={cx('rounded-3xl p-4 my-2 text-center', a.ph.kind === 'work' ? 'bg-neon text-black' : 'bg-surface2')}>
                 <div className="text-sm font-black tracking-widest">{a.ph.kind === 'work' ? '¡HAZLO!' : 'PREPÁRATE'}</div>
                 <div className="text-6xl font-black tabular-nums leading-none my-1">{fmtTime(phLeft)}</div>
-                {a.ph.kind === 'work' && !cardio && <div className="font-bold">{inp.reps} repeticiones{inp.weight ? ` · ${inp.weight} kg` : ''}</div>}
+                {a.ph.kind === 'work' && !noReps && <div className="font-bold">{inp.reps} repeticiones{inp.weight ? ` · ${inp.weight} kg` : ''}</div>}
+                {a.ph.kind === 'work' && timed && <div className="font-bold">Mantén hasta que suene el aviso</div>}
                 <div className={cx('h-1.5 rounded-full mt-2 overflow-hidden', a.ph.kind === 'work' ? 'bg-black/20' : 'bg-black/40')}><div className={cx('h-full', a.ph.kind === 'work' ? 'bg-black' : 'bg-neon')} style={{ width: `${(1 - phLeft / Math.max(1, a.ph.total)) * 100}%` }} /></div>
               </div>
             )}
@@ -283,14 +307,32 @@ export function ActiveWorkout({ state, update, onExit }) {
               <div className="flex gap-1.5">{Array.from({ length: item.sets }, (_, i) => <span key={i} className={cx('size-4 rounded-full', i < doneInEx ? 'bg-neon' : i === step.set ? 'bg-white' : 'bg-surface2')} />)}</div>
             </div>
 
-            {!cardio && (
+            {timed && !a.auto && (
+              <div className={cx('rounded-3xl border p-4 mb-3 text-center', a.hold ? 'bg-neon text-black border-neon' : 'bg-surface border-line')}>
+                <div className="text-xs font-black tracking-widest opacity-70">{a.hold ? (paused ? 'EN PAUSA' : '¡AGUANTA!') : 'TIEMPO DE LA SERIE'}</div>
+                <div className="text-6xl font-black tabular-nums my-1">{fmtTime(a.hold ? holdLeft : inp.secs || 0)}</div>
+                {a.hold ? (
+                  <button onClick={stopHold} className="min-h-12 px-6 rounded-2xl bg-black/20 font-bold">Detener cronómetro</button>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-2 gap-2 mb-2">
+                      <button aria-label="Menos tiempo" onClick={() => setInp((x) => ({ ...x, secs: Math.max(5, (x.secs || 0) - 5) }))} className="h-14 rounded-2xl bg-surface2 text-xl font-black">−5 s</button>
+                      <button aria-label="Más tiempo" onClick={() => setInp((x) => ({ ...x, secs: (x.secs || 0) + 5 }))} className="h-14 rounded-2xl bg-surface2 text-xl font-black">+5 s</button>
+                    </div>
+                    <button onClick={startHold} className="w-full min-h-16 rounded-2xl bg-neon text-black text-xl font-black flex items-center justify-center gap-2"><Play size={24} fill="black" /> INICIAR CRONÓMETRO</button>
+                  </>
+                )}
+              </div>
+            )}
+
+            {!noReps && (
               <div className="flex gap-3 mb-3">
                 <Stepper label="REPETICIONES" value={inp.reps} step={1} unit="reps" onChange={(v) => setInp((x) => ({ ...x, reps: v }))} />
                 <Stepper label="PESO" value={inp.weight} step={2.5} unit="kg" decimals onChange={(v) => setInp((x) => ({ ...x, weight: v }))} />
               </div>
             )}
 
-            {!cardio && <button onClick={() => setTools(true)} className="w-full min-h-12 mb-3 rounded-2xl border border-line bg-surface text-sm font-bold text-muted">🧮 Calculadora de discos y 1RM</button>}
+            {!noReps && <button onClick={() => setTools(true)} className="w-full min-h-12 mb-3 rounded-2xl border border-line bg-surface text-sm font-bold text-muted">🧮 Calculadora de discos y 1RM</button>}
             <div className="flex items-center gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 pb-1">
               <Timer size={18} className="text-muted shrink-0" /><span className="text-sm text-muted shrink-0">Descanso:</span>
               {[[0, `Auto (${ex.rest}s)`], [60, '60s'], [90, '90s'], [120, '120s'], [180, '180s']].map(([v, l]) => (
@@ -317,7 +359,7 @@ export function ActiveWorkout({ state, update, onExit }) {
             ) : (
               <div className="flex gap-3">
                 <button aria-label="Deshacer" disabled={!a.logs.length} onClick={undo} className="size-16 shrink-0 self-center rounded-3xl bg-surface2 flex items-center justify-center disabled:opacity-30"><Undo2 size={28} /></button>
-                <button onClick={complete} className="flex-1 min-h-20 rounded-3xl bg-neon text-black text-2xl font-black whitespace-nowrap flex items-center justify-center gap-3 active:scale-[.98]"><Check size={34} strokeWidth={4} />{cardio ? 'COMPLETAR' : 'SERIE LISTA'}</button>
+                <button onClick={complete} className="flex-1 min-h-20 rounded-3xl bg-neon text-black text-2xl font-black whitespace-nowrap flex items-center justify-center gap-3 active:scale-[.98]"><Check size={34} strokeWidth={4} />{noReps ? 'COMPLETAR' : 'SERIE LISTA'}</button>
                 <button aria-label="Saltar" onClick={skip} className="size-16 shrink-0 self-center rounded-3xl bg-surface2 flex items-center justify-center"><SkipForward size={28} /></button>
               </div>
             )}
@@ -356,7 +398,7 @@ export function ActiveWorkout({ state, update, onExit }) {
               <ExerciseImage ex={ex} className="w-32 h-20 shrink-0" />
               <div className="min-w-0"><div className="font-black text-lg leading-tight">{ex.name}</div><div className="text-sm text-muted">Objetivo {item.reps}{item.rir && item.rir !== '-' ? ` · RIR ${item.rir}` : ''}</div>{sug && <div className="text-xs text-neon mt-1 leading-snug">💡 {sug.note}</div>}</div>
             </div>
-            {!cardio && (
+            {!noReps && (
               <div className="flex gap-3 mb-3">
                 <Stepper small label="REPETICIONES" value={inp.reps} step={1} unit="reps" onChange={(v) => setInp((x) => ({ ...x, reps: v }))} />
                 <Stepper small label="PESO" value={inp.weight} step={2.5} unit="kg" decimals onChange={(v) => setInp((x) => ({ ...x, weight: v }))} />

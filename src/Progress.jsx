@@ -288,7 +288,7 @@ export default function Progress({ state, update, replaceAll, saveError }) {
                   <div className="border-t border-line p-4 bg-black/30">
                     {Object.entries(byEx).map(([name, sets]) => (
                       <div key={name} className="mb-3"><div className="font-bold">{name}</div>
-                        <div className="text-sm text-muted">{sets.map((x) => (x.reps ? `${x.reps}×${x.weight || 'pc'}` : '✓')).join('  ·  ')}</div></div>))}
+                        <div className="text-sm text-muted">{sets.map((x) => (x.secs ? `${x.secs} s` : x.reps ? `${x.reps}×${x.weight || 'pc'}` : '✓')).join('  ·  ')}</div></div>))}
                     <Button variant="danger" className="w-full min-h-12 mt-1 text-base" onClick={async () => (await coach('¿Eliminar esta sesión del historial?', { yes: 'Sí, eliminar' })) && update((st) => ({ ...st, history: st.history.filter((x) => x.id !== s.id) }))}><Trash2 size={18} /> Eliminar sesión</Button>
                   </div>)}
               </Card>)
